@@ -220,9 +220,13 @@ fi
 
 # Cluster sections can be large (one chain per entry), so each goes through a file:
 # a single command-line argument is limited to 128 KiB (MAX_ARG_STRLEN).
-for s in chains knights pods operator dead prfeedback held; do
-  printf '%s\n' "${!s}" > "$tmp/sec_$s"
-done
+printf '%s\n' "$chains" > "$tmp/sec_chains"
+printf '%s\n' "$knights" > "$tmp/sec_knights"
+printf '%s\n' "$pods" > "$tmp/sec_pods"
+printf '%s\n' "$operator" > "$tmp/sec_operator"
+printf '%s\n' "$dead" > "$tmp/sec_dead"
+printf '%s\n' "$prfeedback" > "$tmp/sec_prfeedback"
+printf '%s\n' "$held" > "$tmp/sec_held"
 jq -n \
   --slurpfile repos "$tmp/repos" --slurpfile errors "$tmp/errors" \
   --argjson labels "$labels" --arg ns "$namespace" --arg prefix "$prefix" \

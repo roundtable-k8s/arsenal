@@ -323,7 +323,7 @@ run "$status" --repo example-org/dashboard
 check "no namespace: cluster is reported as an error" $?
 
 # ---- a chain list larger than one command-line argument (128 KiB) ----
-# The reduced chain section alone is over 128 KiB here; passing it as --argjson fails
+# The reduced chain section alone is about 200 KB here (over 128 KiB); passing it as --argjson fails
 # with "File name too long".
 fixtures
 jq -n '{items: [range(1500) as $i | {metadata: {name: ("bulk-\($i)")}, status: {
