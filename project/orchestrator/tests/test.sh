@@ -322,6 +322,22 @@ run "$status" --repo example-org/dashboard
 [ $rc -eq 0 ] && valid && q '.cluster.namespace == null and .errors == [{section:"cluster",message:"no namespace configured"}]'
 check "no namespace: cluster is reported as an error" $?
 
+# ---- a chain list larger than one command-line argument (128 KiB) ----
+# The reduced chain section alone is over 128 KiB here; passing it as --argjson fails
+# with "File name too long".
+fixtures
+jq -n '{items: [range(1500) as $i | {metadata: {name: ("bulk-\($i)")}, status: {
+    phase: (if $i % 15 == 0 then "Failed" else "Succeeded" end),
+    startedAt: "2026-01-01T00:00:00Z", completedAt: "2026-01-01T00:10:00Z",
+    stepStatuses: [{name: "plan", phase: "Succeeded", taskId: "task-\($i)", completedAt: "2026-01-01T00:10:00Z",
+                    error: "a long but harmless step error message, padded to take some room in the snapshot"}]}}]}' \
+  > "$FIX/k8s/chains.ai.roundtable.io.json"
+run "$status" --namespace bulk --chain-prefix bulk-
+[ $rc -eq 0 ] && valid; check "1500 chains: exits 0 and validates" $?
+q '(.cluster.chains.Succeeded | length) == 1400 and (.cluster.chains.Failed | length) == 100 and (.cluster.chains | keys == ["Failed","Succeeded"])'
+check "1500 chains: counts per phase" $?
+q '.errors == [] and (.cluster.deadLettered.tasks | length) == 0'; check "1500 chains: no errors, no recent dead letters" $?
+
 # ---- the schema rejects a broken snapshot ----
 fixtures; run "$status" --config "$skill/config.example.json"
 jq 'del(.repositories[0].pullRequests[0].verdict)' "$work/out.json" > "$work/bad1.json"

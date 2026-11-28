@@ -122,10 +122,13 @@ for r in ${repos[@]+"${repos[@]}"}; do
     else
       error "repositories[$r].issues.$key" "$(reason "$tmp/err")"; list=null
     fi
-    issues="$(jq -c --arg k "$key" --argjson l "$list" '.[$k] = $l' <<<"$issues")"
+    # Lists can grow with the repository: pass them through files, never as arguments.
+    printf '%s\n' "$list" > "$tmp/list"
+    issues="$(jq -c --arg k "$key" --slurpfile l "$tmp/list" '.[$k] = $l[0]' <<<"$issues")"
   done
-  jq -nc --arg r "$r" --argjson p "$prs" --argjson i "$issues" \
-    '{repository: $r, pullRequests: $p, issues: $i}' >> "$tmp/repos"
+  printf '%s\n' "$prs" > "$tmp/prs_out"; printf '%s\n' "$issues" > "$tmp/issues_out"
+  jq -nc --arg r "$r" --slurpfile p "$tmp/prs_out" --slurpfile i "$tmp/issues_out" \
+    '{repository: $r, pullRequests: $p[0], issues: $i[0]}' >> "$tmp/repos"
 done
 
 # ---- Kubernetes ----
@@ -215,12 +218,20 @@ else
   fi
 fi
 
+# Cluster sections can be large (one chain per entry), so each goes through a file:
+# a single command-line argument is limited to 128 KiB (MAX_ARG_STRLEN).
+for s in chains knights pods operator dead prfeedback held; do
+  printf '%s\n' "${!s}" > "$tmp/sec_$s"
+done
 jq -n \
   --slurpfile repos "$tmp/repos" --slurpfile errors "$tmp/errors" \
   --argjson labels "$labels" --arg ns "$namespace" --arg prefix "$prefix" \
-  --argjson chains "$chains" --argjson knights "$knights" --argjson pods "$pods" --argjson operator "$operator" --argjson dead "$dead" \
-  --argjson prfeedback "$prfeedback" --argjson held "$held" \
-  '{
+  --slurpfile chains "$tmp/sec_chains" --slurpfile knights "$tmp/sec_knights" \
+  --slurpfile pods "$tmp/sec_pods" --slurpfile operator "$tmp/sec_operator" \
+  --slurpfile dead "$tmp/sec_dead" --slurpfile prfeedback "$tmp/sec_prfeedback" \
+  --slurpfile held "$tmp/sec_held" \
+  '($chains[0]) as $chains | ($knights[0]) as $knights | ($pods[0]) as $pods | ($operator[0]) as $operator
+   | ($dead[0]) as $dead | ($prfeedback[0]) as $prfeedback | ($held[0]) as $held | {
     generatedAt: (now | todate),
     config: {repositories: [$repos[].repository], labels: $labels,
              namespace: (if $ns == "" then null else $ns end), chainPrefix: $prefix},
