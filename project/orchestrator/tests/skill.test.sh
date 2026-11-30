@@ -84,6 +84,13 @@ done
 # Groom procedure for one-off tasks: linked from SKILL.md, names the issue
 # format and the groomed label, and never adds rt:ready by default.
 groom="$here/reference/groom.md"
+# tend's GraphQL fallback warning: SKILL.md quotes the text tend prints (read from the script, not copied here).
+tend="$here/scripts/tend"
+gql_text="$(grep -o 'could not read verdicts of \$repo via GraphQL; using REST' "$tend")"
+check "tend prints the GraphQL fallback warning" test -n "$gql_text"
+check "SKILL.md quotes the GraphQL fallback warning as tend prints it" \
+  grep -qF "tend: error: $(sed 's/\$repo/<repo>/' <<<"$gql_text")" "$skill"
+
 check "groom procedure exists" [ -r "$groom" ]
 check "SKILL.md links the groom procedure" grep -q 'reference/groom.md' "$skill"
 check "SKILL.md has a one-off tasks section" grep -qx '## One-off tasks' "$skill"

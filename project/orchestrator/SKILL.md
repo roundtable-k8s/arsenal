@@ -43,7 +43,7 @@ not read is `null` with an entry in `errors`: say so in the log, do not guess.
 In-flight work: a step in `runningSteps` whose `startedAt` is before
 `cluster.operator.startedAt` (when the operator process last started, also
 after an in-place container restart) was in flight across an operator
-restart and can show no progress for a while. At first sight do not dispatch,
+restart and can show no progress for a while. `startedAt` covers every container of the operator pod, not only the operator process: a restarted sidecar moves it forward too, so a step that looks in flight across that moment may have crossed only a sidecar restart. The rule below is unchanged. At first sight do not dispatch,
 requeue or alert on it; note `chain/taskId` in the log line `in flight:`. Treat
 it as stuck only when the same `taskId` is still running at the next check.
 `pickedUpAt: null` means no knight has picked the step up yet; phase
@@ -83,6 +83,8 @@ PRs are not rebased by either.
 send the `task` to the named `knight` with the NATS request tool. Exit 1 means a
 section could not be read or an action failed (stderr says which): note it and
 carry on; a failed action is retried next check. The line `tend: error: failed-run logs are not reachable from here; skipped CI re-runs (<n> runs not checked)` means this knight cannot download failed-run logs: note it once and carry on; those runs are read again next check.
+
+The line `tend: error: could not read verdicts of <repo> via GraphQL; using REST` means the one GraphQL read of that repository's PR reviews failed. tend then read the verdicts over REST for that repository, so the queue and fix-check passes still ran for it, and the exit 1 that the run ends with comes from this line alone. Note it once and carry on; the next check reads the verdicts again.
 
 Do not do by hand what `tend` does. If it is wrong, fix the script in a PR.
 
