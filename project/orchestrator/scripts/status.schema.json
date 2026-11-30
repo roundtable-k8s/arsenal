@@ -69,7 +69,7 @@
         },
         "podsNotRunning": {"type": ["array", "null"], "items": {"$ref": "#/$defs/pod"}},
         "operator": {
-          "description": "The operator pod (label app.kubernetes.io/name=roundtable-operator); null when it cannot be read. startedAt is when the operator process last started (newest running container start, else the pod start). A Running chain step whose startedAt is before it was in flight across an operator restart.",
+          "description": "The operator pod (label app.kubernetes.io/name=roundtable-operator); null when it cannot be read. startedAt is the newest running container start over all containers of the operator pod (else the pod start), so a restarted sidecar moves it too and it is not only the operator process's start. A Running chain step whose startedAt is before it was in flight across an operator restart.",
           "anyOf": [
             {"type": "null"},
             {
