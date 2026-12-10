@@ -2,12 +2,14 @@
 # tend: the orchestrator check's mechanical actions. Every action is idempotent
 # and prints exactly one line when it is taken; nothing when already done.
 #
-#   tend [--config <file>] [--state <file>] [--deps <file>] [--dry-run]
+#   tend [--config <file>] [--state <file>] [--deps <file>] [--snapshot <file>] [--dry-run]
 #
 #   --config   config file (default: $ORCHESTRATOR_CONFIG, else
 #              config.json next to this skill)
 #   --state    state file (default: $ORCHESTRATOR_STATE_DIR/tend-state.json)
 #   --deps     dependency list (default: deps.json next to the state file)
+#   --snapshot status snapshot (default: status.json next to the state file); its
+#              "releasable" issues are queued like deps entries
 #   --dry-run  print what would be done; change nothing on GitHub or on disk
 #   TEND_TIMING=1 (environment) prints "tend: timing <section> <n>s" per
 #              section on stderr, to locate a slow run.
@@ -46,7 +48,10 @@
 #            remove needs-human, add ready, comment why. Once per chain run.
 #   deps     deps file maps "owner/repo#N" -> ["owner/repo#M", ...]: when every
 #            issue it waits on is closed, the open issue loses needs-human and
-#            gets the ready label. Once per issue.
+#            gets the ready label. Once per issue. The "releasable" issues of the
+#            status snapshot (blockers from deps.json and from the "## Blocked on"
+#            section) are released by the same code; blockers are re-read here.
+#            A missing snapshot is skipped; an unreadable one is an error.
 #   rerun    failed workflow run (not a merge-queue run, newer than
 #            ciMaxAgeHours) whose failed-step log matches INFRA_PATTERNS and
 #            none of TEST_PATTERNS: `gh run rerun --failed`. Once per run id.
@@ -123,7 +128,7 @@ TEST_PATTERNS=(
 LOG_READ_TIMEOUT="${TEND_LOG_TIMEOUT:-20}"
 LOG_NET_PATTERN='i/o timeout|dial tcp|connection (reset|refused|timed out)|no such host|could not resolve|temporary failure in name resolution|tls handshake timeout|network is unreachable|timed out'
 
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 say() { if [ "$dry" = 1 ]; then echo "tend: (dry-run) $*"; else echo "tend: $*"; fi; }
 warn() { echo "tend: error: $*" >&2; status=1; }
 redact() { sed -E 's/(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/[redacted]/g'; }
@@ -131,12 +136,13 @@ join_re() { local IFS='|'; echo "$*"; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
 config="${ORCHESTRATOR_CONFIG:-$here/../config.json}"
-state="" deps="" dry=0 status=0
+state="" deps="" snapshot="" dry=0 status=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --config) [ $# -ge 2 ] || usage; config="$2"; shift 2 ;;
     --state) [ $# -ge 2 ] || usage; state="$2"; shift 2 ;;
     --deps) [ $# -ge 2 ] || usage; deps="$2"; shift 2 ;;
+    --snapshot) [ $# -ge 2 ] || usage; snapshot="$2"; shift 2 ;;
     --dry-run) dry=1; shift ;;
     -h|--help) usage ;;
     *) echo "tend: unknown argument '$1'" >&2; usage ;;
@@ -148,6 +154,7 @@ if [ -z "$state" ]; then
   state="$ORCHESTRATOR_STATE_DIR/tend-state.json"
 fi
 [ -n "$deps" ] || deps="$(dirname "$state")/deps.json"
+[ -n "$snapshot" ] || snapshot="$(dirname "$state")/status.json"
 [ -r "$config" ] || { echo "tend: config file '$config' not found (pass --config <file>)" >&2; exit 2; }
 jq -e 'type == "object"' "$config" >/dev/null 2>&1 \
   || { echo "tend: config file '$config' is not a JSON object" >&2; exit 2; }
@@ -372,37 +379,59 @@ fi
 tmark requeue
 
 # ---- deps feeder -----------------------------------------------------------
+# Sources: the deps file, and the "releasable" issues of the status snapshot.
+# They are merged into one map and released by the same loop below.
+echo '{}' > "$tmpd/deps-all.json"
+deps_ok=1
 if [ -e "$deps" ]; then
-  if jq -e 'type == "object"' "$deps" >/dev/null 2>&1; then
-    while IFS=$'\t' read -r tgt waits; do
-      [ -n "$tgt" ] || continue
-      done_already deps "$tgt" && continue
-      all_closed=1
-      for d in $waits; do
-        st="$(gh issue view "${d##*#}" -R "${d%#*}" --json state | jq -r .state)" \
-          || { warn "could not read $d"; all_closed=0; break; }
-        [ "$st" = CLOSED ] || { all_closed=0; break; }
-      done
-      [ "$all_closed" = 1 ] || continue
-      ij="$(issue_json "${tgt%#*}" "${tgt##*#}")" || { warn "could not read $tgt"; continue; }
-      if [ "$(jq -r .state <<<"$ij")" != OPEN ] || has_label "$ij" "$L_READY" || has_label "$ij" "$L_PROGRESS"; then
-        record deps "$tgt" '{"skipped":true}'
-        continue
-      fi
-      if [ "$dry" = 1 ]; then say "dependencies closed ($waits) -> queued $tgt"; continue; fi
-      eargs=(--add-label "$L_READY"); has_label "$ij" "$L_HUMAN" && eargs+=(--remove-label "$L_HUMAN")
-      if gh issue edit "${tgt##*#}" -R "${tgt%#*}" "${eargs[@]}" >/dev/null; then
-        record deps "$tgt"
-        say "dependencies closed ($waits) -> queued $tgt"
-      else
-        warn "could not queue $tgt"
-      fi
-    done < <(jq -r 'to_entries[] | select(.key | test("^[^/#\\s]+/[^/#\\s]+#[0-9]+$"))
-        | [.key, ([.value[]? | select(test("^[^/#\\s]+/[^/#\\s]+#[0-9]+$"))] | join(" "))]
-        | select(.[1] != "") | @tsv' "$deps")
+  if jq -e 'type == "object"' "$deps" >/dev/null 2>&1; then cp "$deps" "$tmpd/deps-all.json"
   else
+    deps_ok=0
     warn "dependency file '$deps' is not a JSON object (\"owner/repo#N\": [\"owner/repo#M\", ...])"
   fi
+fi
+if [ -e "$snapshot" ]; then
+  if jq -e '.repositories | type == "array"' "$snapshot" >/dev/null 2>&1; then
+    jq -s '.[0] as $d | .[1] as $s
+      | reduce ($s.repositories[] | .repository as $r | (.releasable // [])[]
+                | {key: "\($r)#\(.number)", value: .blockers}) as $e
+          ($d; .[$e.key] = (((.[$e.key] // []) + $e.value) | unique))' \
+      "$tmpd/deps-all.json" "$snapshot" > "$tmpd/deps-merged.json" \
+      && mv "$tmpd/deps-merged.json" "$tmpd/deps-all.json" \
+      || warn "could not read releasable issues from '$snapshot'"
+  else
+    warn "status snapshot '$snapshot' is not a status snapshot"
+  fi
+fi
+if [ "$deps_ok" = 1 ] || [ "$(jq 'length' "$tmpd/deps-all.json")" -gt 0 ]; then
+  while IFS=$'\t' read -r tgt waits; do
+    [ -n "$tgt" ] || continue
+    done_already deps "$tgt" && continue
+    all_closed=1
+    for d in $waits; do
+      st="$(gh issue view "${d##*#}" -R "${d%#*}" --json state | jq -r .state)" \
+        || { warn "could not read $d"; all_closed=0; break; }
+      [ "$st" = CLOSED ] || { all_closed=0; break; }
+    done
+    [ "$all_closed" = 1 ] || continue
+    ij="$(issue_json "${tgt%#*}" "${tgt##*#}")" || { warn "could not read $tgt"; continue; }
+    if [ "$(jq -r .state <<<"$ij")" != OPEN ] || has_label "$ij" "$L_READY" || has_label "$ij" "$L_PROGRESS"; then
+      record deps "$tgt" '{"skipped":true}'
+      continue
+    fi
+    # The snapshot can be older than the issue: a hold stops the release.
+    has_label "$ij" "$L_HOLD" && ! jq -e --arg t "$tgt" 'has($t)' "$deps" >/dev/null 2>&1 && continue
+    if [ "$dry" = 1 ]; then say "dependencies closed ($waits) -> queued $tgt"; continue; fi
+    eargs=(--add-label "$L_READY"); has_label "$ij" "$L_HUMAN" && eargs+=(--remove-label "$L_HUMAN")
+    if gh issue edit "${tgt##*#}" -R "${tgt%#*}" "${eargs[@]}" >/dev/null; then
+      record deps "$tgt"
+      say "dependencies closed ($waits) -> queued $tgt"
+    else
+      warn "could not queue $tgt"
+    fi
+  done < <(jq -r 'to_entries[] | select(.key | test("^[^/#\\s]+/[^/#\\s]+#[0-9]+$"))
+      | [.key, ([.value[]? | select(type == "string" and test("^[^/#\\s]+/[^/#\\s]+#[0-9]+$"))] | join(" "))]
+      | select(.[1] != "") | @tsv' "$tmpd/deps-all.json")
 fi
 
 tmark deps

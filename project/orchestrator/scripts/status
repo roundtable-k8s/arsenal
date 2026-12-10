@@ -2,7 +2,7 @@
 # status: print one JSON snapshot of the factory for the orchestrator's check.
 #
 #   status [--config FILE] [--repo OWNER/NAME]... [--namespace NS] [--chain-prefix P]
-#          [--dead-letter-minutes N]
+#          [--dead-letter-minutes N] [--deps FILE]
 #
 # --config reads config.example.json's format; --repo (repeatable), --namespace and
 # --chain-prefix override it. The output validates against status.schema.json.
@@ -22,15 +22,23 @@
 #   "deadLettered" lists chain steps in phase Failed that completed in the last
 #   N minutes (default 60), from all chains in the namespace. Tasks sent outside
 #   a chain (e.g. by nats_request) are not visible here.
+# - Held issues ("releasable", per repository): one `gh issue list` of the open issues
+#   labelled groomed (labels.groomed, default "groomed") without the ready, in-progress,
+#   needs-human or hold label. An issue's blockers are the union of its entry in the
+#   deps file (--deps, default $ORCHESTRATOR_STATE_DIR/deps.json; a missing file is not
+#   an error) and the issue references (#N, owner/repo#N) in the "## Blocked on" section
+#   of its body. It is listed when it has blockers and every one is closed (one
+#   `gh issue view` per distinct blocker). A blocker that cannot be read keeps the issue
+#   out of the list and adds an entry to "errors".
 # - roundtables.ai.roundtable.io status.prFeedback (the PR feedback watcher's state,
 #   pull requests of the configured repositories only) -> cluster.prFeedback, and
 #   Events with reason IssuePickupHeld from the last 15 minutes -> cluster.pickupHeld.
 set -uo pipefail
 
-usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "status: $*" >&2; exit 2; }
 
-config=""; repos=(); namespace=""; prefix=""; dl_minutes=60
+config=""; repos=(); namespace=""; prefix=""; dl_minutes=60; deps=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --config) [ $# -ge 2 ] || usage; config="$2"; shift 2 ;;
@@ -38,6 +46,7 @@ while [ $# -gt 0 ]; do
     --namespace) [ $# -ge 2 ] || usage; namespace="$2"; shift 2 ;;
     --chain-prefix) [ $# -ge 2 ] || usage; prefix="$2"; shift 2 ;;
     --dead-letter-minutes) [ $# -ge 2 ] || usage; dl_minutes="$2"; shift 2 ;;
+    --deps) [ $# -ge 2 ] || usage; deps="$2"; shift 2 ;;
     -h|--help) usage ;;
     *) usage ;;
   esac
@@ -55,14 +64,16 @@ if [ ${#repos[@]} -eq 0 ]; then
 fi
 [ -n "$namespace" ] || namespace="$(jq -r '.namespace // ""' <<<"$cfg")"
 [ -n "$prefix" ] || prefix="$(jq -r '.chainPrefix // ""' <<<"$cfg")"
-labels="$(jq -c '{ready: "rt:ready", inProgress: "rt:in-progress", needsHuman: "needs-human", hold: "hold"} + (.labels // {})' <<<"$cfg")"
+labels="$(jq -c '{ready: "rt:ready", inProgress: "rt:in-progress", needsHuman: "needs-human", hold: "hold"} + ((.labels // {}) | del(.groomed))' <<<"$cfg")"
+groomed_label="$(jq -r '.labels.groomed // "groomed" | if type == "string" and length > 0 then . else "groomed" end' <<<"$cfg")"
+[ -n "$deps" ] || { [ -z "${ORCHESTRATOR_STATE_DIR:-}" ] || deps="$ORCHESTRATOR_STATE_DIR/deps.json"; }
 for r in ${repos[@]+"${repos[@]}"}; do
   [[ "$r" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "repository '$r' is not owner/name"
 done
 [ ${#repos[@]} -gt 0 ] || [ -n "$namespace" ] || die "no repositories and no namespace: pass --config, --repo or --namespace"
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-: > "$tmp/errors"; : > "$tmp/repos"
+: > "$tmp/errors"; : > "$tmp/repos"; mkdir "$tmp/blk"
 
 # First non-blank line of a command's error output, token-like strings removed.
 reason() {
@@ -85,6 +96,68 @@ verdict() { # repo number
   jq -cs '[sort_by(.[0] // "") | .[] | (.[1] // "") | split("\n")[]
            | gsub("\r"; "") | gsub("[*_`]"; "") | sub("^[\\s>#-]+"; "")
            | select(test("^verdict:"; "i"))] | last' "$f"
+}
+
+# State of one blocker ("owner/repo#N"), looked up once per run: OPEN, CLOSED, or
+# ERR:<reason>. The result is kept in $tmp/blk.
+blocker_state() {
+  local b="$1" f="$tmp/blk/${1//[\/#]/_}" st
+  if [ ! -e "$f" ]; then
+    if st="$(gh issue view "${b##*#}" --repo "${b%#*}" --json state --jq .state 2>"$tmp/err")" && [ -n "$st" ]; then
+      printf '%s\n' "$st" > "$f"
+    else
+      printf 'ERR:%s\n' "$(reason "$tmp/err")" > "$f"
+    fi
+  fi
+  cat "$f"
+}
+
+# Issues of repository $1 (in $tmp/groomed) that are held and could be released:
+# prints the JSON list of {number, title, blockers}, or null when the issues could
+# not be read.
+releasable() {
+  local r="$1" dj='{}' line n b st all ok
+  if ! gh issue list --repo "$r" --label "$groomed_label" --state open --limit 200 \
+         --json number,title,labels,body > "$tmp/groomed" 2>"$tmp/err"; then
+    error "repositories[$r].releasable" "$(reason "$tmp/err")"; echo null; return
+  fi
+  if [ -n "$deps" ] && [ -e "$deps" ]; then
+    if jq -e 'type == "object"' "$deps" > "$tmp/depsobj" 2>/dev/null; then dj="$(cat "$deps")"
+    else error "repositories[$r].releasable" "dependency file '$deps' is not a JSON object"; fi
+  fi
+  printf '%s\n' "$dj" > "$tmp/depsj"
+  # Candidates: groomed, none of the labels that say the issue is queued, taken or held.
+  jq -c --arg r "$r" --slurpfile d "$tmp/depsj" --argjson L "$labels" '
+    def ref: "([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#([0-9]+)";
+    def section: (.body // "" | gsub("\r"; "") | split("\n")
+      | reduce .[] as $l ({on: false, out: []};
+          if ($l | test("^#{1,2}[ \\t]+")) then .on = ($l | test("^##[ \\t]+blocked on[ \\t]*$"; "i"))
+          elif .on then .out += [$l] else . end)
+      | .out | join("\n"));
+    [$L.ready, $L.inProgress, $L.needsHuman, $L.hold] as $skip
+    | .[] | select(([.labels[]?.name] | (index($skip[0]) // index($skip[1]) // index($skip[2]) // index($skip[3])) == null))
+    | . as $i
+    | {number, title, blockers: (
+        ([$i | section | scan("(?<![A-Za-z0-9_./#-])" + ref) | (.[0] // $r) + "#" + .[1]])
+        + [($d[0]["\($r)#\($i.number)"] // [])[] | strings | select(test("^[^/#\\s]+/[^/#\\s]+#[0-9]+$"))]
+        | map(select(. != "\($r)#\($i.number)")) | unique)}
+    | select(.blockers | length > 0)' "$tmp/groomed" > "$tmp/cands" 2>"$tmp/err" \
+    || { error "repositories[$r].releasable" "$(reason "$tmp/err")"; echo null; return; }
+  : > "$tmp/rel"
+  while IFS= read -r line; do
+    n="$(jq -r .number <<<"$line")"; all=1; ok=1
+    while IFS= read -r b; do
+      st="$(blocker_state "$b")"
+      case "$st" in
+        CLOSED) ;;
+        ERR:*) error "repositories[$r].releasable[$n]" "blocker $b could not be read: ${st#ERR:}"; ok=0; all=0 ;;
+        *) all=0 ;;
+      esac
+      [ "$ok" = 1 ] || break
+    done < <(jq -r '.blockers[]' <<<"$line")
+    [ "$all" = 1 ] && printf '%s\n' "$line" >> "$tmp/rel"
+  done < "$tmp/cands"
+  jq -cs 'sort_by(.number)' "$tmp/rel"
 }
 
 # ---- GitHub ----
@@ -126,9 +199,10 @@ for r in ${repos[@]+"${repos[@]}"}; do
     printf '%s\n' "$list" > "$tmp/list"
     issues="$(jq -c --arg k "$key" --slurpfile l "$tmp/list" '.[$k] = $l[0]' <<<"$issues")"
   done
+  releasable "$r" > "$tmp/rel_out"
   printf '%s\n' "$prs" > "$tmp/prs_out"; printf '%s\n' "$issues" > "$tmp/issues_out"
-  jq -nc --arg r "$r" --slurpfile p "$tmp/prs_out" --slurpfile i "$tmp/issues_out" \
-    '{repository: $r, pullRequests: $p[0], issues: $i[0]}' >> "$tmp/repos"
+  jq -nc --arg r "$r" --slurpfile p "$tmp/prs_out" --slurpfile i "$tmp/issues_out" --slurpfile l "$tmp/rel_out" \
+    '{repository: $r, pullRequests: $p[0], issues: $i[0], releasable: $l[0]}' >> "$tmp/repos"
 done
 
 # ---- Kubernetes ----
