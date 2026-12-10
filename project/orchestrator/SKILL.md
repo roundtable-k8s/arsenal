@@ -29,7 +29,12 @@ bash $S/status --config "$CFG" > "$ORCHESTRATOR_STATE_DIR/status.json"
 
 One JSON snapshot (schema: `scripts/status.schema.json`): per repository the
 open PRs (state, mergeability, newest `Verdict:` line, auto-merge, labels) and
-the issues labelled ready, in progress and needs-human; from the cluster the
+the issues labelled ready, in progress and needs-human, and `releasable` (open
+`groomed` issues with none of the ready, in-progress, needs-human or hold labels
+whose blockers are all closed: the union of their `deps.json` entry and the
+issue references in their `## Blocked on` section; each entry names the blockers
+that were checked, and an unreadable blocker keeps the issue out and adds an
+`errors` entry). A non-empty `releasable` is work: `tend` queues it (step 2). From the cluster the
 pipeline chains by phase with the failed step and its error, knights by phase,
 pods not running, the operator pod (`cluster.operator`: when the operator
 process last started, and restarts), the steps each running chain is on
@@ -63,7 +68,9 @@ bash $S/tend --config "$CFG"            # --dry-run to see without acting
 Idempotent mechanical actions, one `tend: …` line per action taken, nothing for
 work already done: queue ship-it PRs, re-queue issues whose chain failed for a
 transient reason, queue issues whose dependencies closed
-(`$ORCHESTRATOR_STATE_DIR/deps.json`: `{"owner/repo#N": ["owner/repo#M", …]}`),
+(`$ORCHESTRATOR_STATE_DIR/deps.json`: `{"owner/repo#N": ["owner/repo#M", …]}`, and
+the `releasable` issues of `$ORCHESTRATOR_STATE_DIR/status.json`, released by the
+same code with the blockers read again),
 re-run CI that failed on infrastructure (never on a test failure), and record
 rebase requests for conflicted bot PRs, and fix requests (`kind: "fix-check"`)
 for approved, non-conflicted bot PRs whose required check has failed on a real
@@ -130,6 +137,10 @@ the snapshot). **When fewer than about eight are ready or in flight:**
 1. First queue held follow-ups whose dependency has merged (add the dependency
    to `deps.json` so `tend` queues it, or add the ready label if it is already
    free).
+   An issue you decide to keep held although its listed blockers have closed
+   must have its `## Blocked on` section rewritten to name what it is still
+   waiting for (an open issue, or the `hold` label); otherwise `status` lists it
+   as releasable on every check and `tend` queues it.
 2. Then write **two to four** issues: from the open epics' task lists and from
    gaps you found in the code, following the backlog-grooming recipe
    (`examples/recipes/backlog-grooming` in the operator repository) and

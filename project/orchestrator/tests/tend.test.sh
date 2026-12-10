@@ -282,6 +282,27 @@ run --deps "$work/other-deps.json"; grep -q "queued o/r#12" <<<"$out"; check "de
 reset; echo '[1]' > "$D"
 run; [ $rc -eq 1 ] && grep -q "not a JSON object" <<<"$out"; check "deps: malformed file is an error" $?
 
+# releasable issues of the status snapshot are released by the same code
+SN="$work/state/status.json"
+snap() { jq -nc --argjson r "$1" '{repositories: [{repository: "o/r", releasable: $r}]}' > "$SN"; }
+reset; snap '[{"number":12,"title":"t","blockers":["o/r#10","x/y#3"]}]'
+issue o/r 12 OPEN groomed; issue o/r 10 CLOSED; issue x/y 3 CLOSED
+run; [ $rc -eq 0 ] && [ "$out" = "tend: dependencies closed (o/r#10 x/y#3) -> queued o/r#12" ]
+check "snapshot: releasable issue is queued with one line" $?
+again; [ -z "$out" ]; check "snapshot: second run does nothing" $?
+reset; snap '[{"number":12,"title":"t","blockers":["o/r#10","x/y#3"]}]'
+issue o/r 12 OPEN groomed; issue o/r 10 CLOSED; issue x/y 3 OPEN
+run; [ -z "$out" ] && ! logged "issue edit"; check "snapshot: a blocker that is open again waits" $?
+reset; snap '[{"number":12,"title":"t","blockers":["o/r#10"]}]'
+issue o/r 12 OPEN groomed,hold; issue o/r 10 CLOSED
+run; [ -z "$out" ] && ! logged "issue edit"; check "snapshot: an issue put on hold since the snapshot is not queued" $?
+reset; echo '{"o/r#12": ["o/r#10"]}' > "$D"; snap '[{"number":12,"title":"t","blockers":["o/r#11"]}]'
+issue o/r 12 OPEN; issue o/r 10 CLOSED; issue o/r 11 CLOSED
+run; [ "$out" = "tend: dependencies closed (o/r#10 o/r#11) -> queued o/r#12" ]; check "snapshot: merged with deps.json, one line" $?
+reset; echo 'nope' > "$SN"
+run; [ $rc -eq 1 ] && grep -q "not a status snapshot" <<<"$out"; check "snapshot: malformed file is an error" $?
+reset; run; [ $rc -eq 0 ] && [ -z "$out" ]; check "snapshot: a missing file is skipped" $?
+
 # ---- CI re-runs ----
 runs() { jq -nc --arg t "${2:-$(now)}" --arg e "${3:-pull_request}" --argjson id "$1" \
   '[{databaseId: $id, workflowName: "CI", event: $e, createdAt: $t, headBranch: "b"}]' > "$FIX/runs-o_r.json"; }

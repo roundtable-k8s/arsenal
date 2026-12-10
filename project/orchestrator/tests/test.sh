@@ -13,6 +13,7 @@ export FIX="$work/fix" LOG="$work/log"
 # gh stub, fixtures under $FIX/gh (repo owner/name is written owner_name):
 #   pr list --repo R               -> <R>/prs.json      ($FIX/gh/<R>/fail-prs: exit 1 with $FIX/gh/<R>/fail-prs as stderr)
 #   issue list --repo R --label L  -> <R>/issues-<L>.json  (missing: [])
+#   issue view N --repo R --jq E   -> <R>/issue-N.json (missing: exits 1)
 #   api [--paginate] PATH --jq E   -> api/<PATH with / as _>.json filtered by jq -r E (missing: [])
 cat > "$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -34,6 +35,9 @@ case "$sub" in
     [ -e "$FIX/gh/$repo/fail-prs" ] && { cat "$FIX/gh/$repo/fail-prs" >&2; exit 1; }
     cat "$FIX/gh/$repo/prs.json" ;;
   "issue list") f="$FIX/gh/$repo/issues-$label.json"; [ -e "$f" ] && cat "$f" || echo '[]' ;;
+  "issue view") f="$FIX/gh/$repo/issue-$path.json"   # missing: unreadable blocker
+    [ -e "$f" ] || { echo "GraphQL: Could not resolve to an issue with the number of $path." >&2; exit 1; }
+    jq -r "$jqe" "$f" ;;
   api) f="$FIX/gh/api/$path.json"; { [ -e "$f" ] && cat "$f" || echo '[]'; } | jq -r "$jqe" ;;
   *) echo "unexpected gh $sub" >&2; exit 3 ;;
 esac
@@ -337,6 +341,49 @@ run "$status" --namespace bulk --chain-prefix bulk-
 q '(.cluster.chains.Succeeded | length) == 1400 and (.cluster.chains.Failed | length) == 100 and (.cluster.chains | keys == ["Failed","Succeeded"])'
 check "1500 chains: counts per phase" $?
 q '.errors == [] and (.cluster.deadLettered.tasks | length) == 0'; check "1500 chains: no errors, no recent dead letters" $?
+
+# ---- releasable: held issues whose blockers have all closed ----
+rel() { # repo number title labels-csv body
+  jq -nc --argjson n "$2" --arg t "$3" --arg l "$4" --arg b "$5" \
+    '{number: $n, title: $t, labels: [($l | split(",")[] | select(length > 0) | {name: .})], body: $b}'
+}
+blk() { echo "{\"state\":\"$3\"}" > "$FIX/gh/${1//\//_}/issue-$2.json"; }
+fixtures
+D="$work/deps.json"; echo '{"example-org/dashboard#20": ["example-org/service#2"]}' > "$D"
+{ rel x 10 "via body" groomed $'## Goal\nx\n\n## Blocked on\n- #1 (done)\n- example-org/service#2\n\n## Tasks\n- see #99'
+  rel x 20 "via deps" groomed $'## Goal\nnothing blocked here'
+  rel x 30 "open blocker" groomed $'## Blocked on\n#1 and #3'
+  rel x 40 "unreadable blocker" groomed $'## Blocked on\n#404'
+  rel x 50 "on hold" groomed,hold $'## Blocked on\n#1'
+  rel x 51 "needs human" groomed,needs-human $'## Blocked on\n#1'
+  rel x 52 "ready" groomed,rt:ready $'## Blocked on\n#1'
+  rel x 60 "no blockers" groomed $'## Goal\nsee #1'
+  rel x 70 "both sources" groomed $'## BLOCKED ON\n#1'
+} | jq -s . > "$FIX/gh/example-org_dashboard/issues-groomed.json"
+blk example-org/dashboard 1 CLOSED; blk example-org/dashboard 3 OPEN; blk example-org/service 2 CLOSED
+echo '{"example-org/dashboard#70": ["example-org/service#2"]}' > "$D"
+jq '.["example-org/dashboard#20"] = ["example-org/service#2"]' "$D" > "$D.n" && mv "$D.n" "$D"
+run "$status" --config "$skill/config.example.json" --deps "$D"
+[ $rc -eq 0 ] && valid; check "releasable: snapshot validates" $?
+R='.repositories[] | select(.repository == "example-org/dashboard") | .releasable'
+q "[$R[].number] == [10, 20, 70]"; check "releasable: body, deps.json and both sources are listed" $?
+q "($R[] | select(.number == 10) | .blockers) == [\"example-org/dashboard#1\", \"example-org/service#2\"]"
+check "releasable: blockers are the checked ones, #N resolved to the repository" $?
+q "($R[] | select(.number == 70) | .blockers) == [\"example-org/dashboard#1\", \"example-org/service#2\"]"
+check "releasable: union of deps.json and Blocked on" $?
+q "[$R[].number] | (index(30) or index(40) or index(50) or index(51) or index(52) or index(60) or index(99)) | not"
+check "releasable: open blocker, unreadable blocker, hold, needs-human, ready, no blockers and other sections are not listed" $?
+q '[.errors[] | select(.section == "repositories[example-org/dashboard].releasable[40]" and (.message | test("example-org/dashboard#404")))] | length == 1'
+check "releasable: unreadable blocker adds an error" $?
+q '.errors | length == 1'; check "releasable: no other errors" $?
+[ "$(grep -c 'issue view 1 ' "$LOG")" -eq 1 ] && [ "$(grep -c 'issue list --repo example-org/dashboard' "$LOG")" -eq 4 ]
+check "releasable: one lookup per distinct blocker, one extra list per repository" $?
+q '(.repositories[] | select(.repository == "example-org/service") | .releasable) == []'; check "releasable: repository without groomed issues is empty" $?
+fixtures; rm -f "$FIX/gh/example-org_dashboard/issues-groomed.json"; echo '[]' > "$FIX/gh/example-org_dashboard/issues-groomed.json"
+run "$status" --config "$skill/config.example.json" --deps "$work/missing-deps.json"
+[ $rc -eq 0 ] && valid && q '.errors | length == 0'; check "releasable: a missing deps file is not an error" $?
+echo '[1]' > "$D"; run "$status" --config "$skill/config.example.json" --deps "$D"
+valid && q '[.errors[] | select(.message | test("not a JSON object"))] | length == 2'; check "releasable: a malformed deps file is reported" $?
 
 # ---- the schema rejects a broken snapshot ----
 fixtures; run "$status" --config "$skill/config.example.json"

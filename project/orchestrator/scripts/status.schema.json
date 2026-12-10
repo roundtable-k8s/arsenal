@@ -33,11 +33,25 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["repository", "pullRequests", "issues"],
+        "required": ["repository", "pullRequests", "issues", "releasable"],
         "additionalProperties": false,
         "properties": {
           "repository": {"$ref": "#/$defs/repository"},
           "pullRequests": {"type": ["array", "null"], "items": {"$ref": "#/$defs/pullRequest"}},
+          "releasable": {
+            "description": "Open issues labelled groomed, without the ready, in-progress, needs-human or hold label, that have blockers (deps.json entry plus the '## Blocked on' section) all of which are closed. null when the issue list could not be read.",
+            "type": ["array", "null"],
+            "items": {
+              "type": "object",
+              "required": ["number", "title", "blockers"],
+              "additionalProperties": false,
+              "properties": {
+                "number": {"type": "integer", "minimum": 1},
+                "title": {"type": "string"},
+                "blockers": {"type": "array", "items": {"type": "string", "pattern": "^[^/#\\s]+/[^/#\\s]+#[0-9]+$"}}
+              }
+            }
+          },
           "issues": {
             "type": "object",
             "required": ["ready", "inProgress", "needsHuman"],
