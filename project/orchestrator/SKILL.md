@@ -32,7 +32,7 @@ open PRs (state, mergeability, newest `Verdict:` line, auto-merge, labels) and
 the issues labelled ready, in progress and needs-human, and `releasable` (open
 `groomed` issues with none of the ready, in-progress, needs-human or hold labels
 whose blockers are all closed: the union of their `deps.json` entry and the
-issue references in their `## Blocked on` section; each entry names the blockers
+issue references in their `## Blocked on` section, except a line there that starts with `Part of`, which names the epic and is not read as a blocker; each entry names the blockers
 that were checked, and an unreadable blocker keeps the issue out and adds an
 `errors` entry). A non-empty `releasable` is work: `tend` queues it (step 2). From the cluster the
 pipeline chains by phase with the failed step and its error, knights by phase,
