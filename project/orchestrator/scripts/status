@@ -27,7 +27,8 @@
 #   needs-human or hold label. An issue's blockers are the union of its entry in the
 #   deps file (--deps, default $ORCHESTRATOR_STATE_DIR/deps.json; a missing file is not
 #   an error) and the issue references (#N, owner/repo#N) in the "## Blocked on" section
-#   of its body. It is listed when it has blockers and every one is closed (one
+#   of its body (a line there that starts with "Part of", after an optional list
+#   marker, is not read: it names an epic, which closes last). It is listed when it has blockers and every one is closed (one
 #   `gh issue view` per distinct blocker). A blocker that cannot be read keeps the issue
 #   out of the list and adds an entry to "errors".
 # - roundtables.ai.roundtable.io status.prFeedback (the PR feedback watcher's state,
@@ -133,7 +134,7 @@ releasable() {
       | reduce .[] as $l ({on: false, out: []};
           if ($l | test("^#{1,2}[ \\t]+")) then .on = ($l | test("^##[ \\t]+blocked on[ \\t]*$"; "i"))
           elif .on then .out += [$l] else . end)
-      | .out | join("\n"));
+      | .out | map(select(test("^[ \\t]*([-*][ \\t]+)?part of"; "i") | not)) | join("\n"));
     [$L.ready, $L.inProgress, $L.needsHuman, $L.hold] as $skip
     | .[] | select(([.labels[]?.name] | (index($skip[0]) // index($skip[1]) // index($skip[2]) // index($skip[3])) == null))
     | . as $i
