@@ -8,14 +8,17 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin"
 export FIX="$work/fix"
 
-# gh stub: pr checks -> $FIX/checks.json (exit 1/8 like gh, or stderr from $FIX/checks.err
-# with exit 1); run view -> $FIX/log, or hangs when $FIX/hang exists, or fails with $FIX/nolog.
+# gh stub: pr checks --required -> $FIX/checks.json; pr checks without --required ->
+# $FIX/all.json (falls back to checks.json); exit 1 like gh, or stderr from $FIX/checks.err
+# with exit 1; run view -> $FIX/log, or hangs when $FIX/hang exists, or fails with $FIX/nolog.
 cat > "$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$1 $2" in
   "pr checks")
     if [ -e "$FIX/checks.err" ]; then cat "$FIX/checks.err" >&2; exit 1; fi
-    cat "$FIX/checks.json"; exit 1 ;;
+    f=checks.json
+    case " $* " in *" --required "*) ;; *) [ -e "$FIX/all.json" ] && f=all.json ;; esac
+    cat "$FIX/$f"; exit 1 ;;
   "run view")
     echo "$*" > "$FIX/runargs"
     [ -e "$FIX/hang" ] && exec sleep 30
@@ -67,5 +70,29 @@ run "$script" $U; [ $rc -eq 0 ] && [ "$(last)" = "rt-checks: none" ]; check "non
 
 reset; echo "dial tcp: lookup api.github.com: no such host" > "$FIX/checks.err"
 run "$script" $U; [ $rc -eq 1 ] && grep -q "no such host" <<<"$out"; check "unreachable GitHub exits 1 with gh stderr" $?
+
+# Non-required checks: listed with "(not required)", counted, never change the last line.
+reset; echo "[{\"name\":\"build\",\"bucket\":\"pass\",\"link\":\"$L\"}]" > "$FIX/checks.json"
+echo "[{\"name\":\"build\",\"bucket\":\"pass\",\"link\":\"$L\"},{\"name\":\"ui-layout\",\"bucket\":\"fail\",\"link\":\"$L\"}]" > "$FIX/all.json"
+run "$script" $U; [ $rc -eq 0 ] && [ "$(last)" = "rt-checks: pass" ]; check "not-required fail: last line still pass, exit 0" $?
+grep -qF "fail ui-layout $L (not required)" <<<"$out"; check "not-required fail: named with (not required)" $?
+grep -qx "rt-checks: other checks: 1 failing, 0 pending" <<<"$out"; check "not-required fail: summary counts it" $?
+[ "$(tail -n 2 <<<"$out" | head -n 1)" = "rt-checks: other checks: 1 failing, 0 pending" ]; check "not-required fail: summary is the line before the last" $?
+
+reset; echo "[{\"name\":\"build\",\"bucket\":\"pass\",\"link\":\"$L\"}]" > "$FIX/checks.json"
+echo "[{\"name\":\"build\",\"bucket\":\"pass\",\"link\":\"$L\"},{\"name\":\"docs\",\"bucket\":\"pending\",\"link\":\"$L\"}]" > "$FIX/all.json"
+run "$script" $U; [ $rc -eq 0 ] && [ "$(last)" = "rt-checks: pass" ]; check "not-required pending: last line still pass" $?
+grep -qF "pending docs $L (not required)" <<<"$out"; check "not-required pending: named with (not required)" $?
+grep -qx "rt-checks: other checks: 0 failing, 1 pending" <<<"$out"; check "not-required pending: summary counts it" $?
+
+reset; echo "[{\"name\":\"test\",\"bucket\":\"fail\",\"link\":\"$L\"}]" > "$FIX/checks.json"
+{ echo "test	Run tests	boom"; } > "$FIX/log"
+echo "[{\"name\":\"test\",\"bucket\":\"fail\",\"link\":\"$L\"},{\"name\":\"lint\",\"bucket\":\"fail\",\"link\":\"$L\"}]" > "$FIX/all.json"
+run "$script" $U; [ $rc -eq 0 ] && [ "$(last)" = "rt-checks: fail" ]; check "required fail plus other fail: last line fail" $?
+! grep -qF "test (not required)" <<<"$out" && grep -qF "fail lint $L (not required)" <<<"$out"; check "required fail is not repeated as not required" $?
+
+reset; echo "[{\"name\":\"build\",\"bucket\":\"pass\",\"link\":\"$L\"}]" > "$FIX/checks.json"
+cp "$FIX/checks.json" "$FIX/all.json"
+run "$script" $U; [ $rc -eq 0 ] && [ "$(last)" = "rt-checks: pass" ] && ! grep -qE "not required|other checks" <<<"$out"; check "no other failing or pending check: no extra lines" $?
 
 echo "$((n-fails))/$n passed"; [ $fails -eq 0 ]

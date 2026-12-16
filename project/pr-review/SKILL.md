@@ -54,7 +54,18 @@ bash /skills/project/pr-review/scripts/rt-checks https://github.com/roundtable-k
 
 It prints one line per required check (`pass|fail|pending|skipping`, name, link);
 for a failed check it adds the failed step and the last 20 log lines (tokens
-redacted, or `log unavailable`). The last line decides what to do:
+redacted, or `log unavailable`). Checks that are not required but are failing
+or still running come after them, one line each, marked `(not required)`, with
+a count line `rt-checks: other checks: <n> failing, <m> pending` before the last
+line. They do not change the result. What to do with them:
+
+- A failing `(not required)` check is a finding unless the review says why it
+  does not matter for this PR (for example, it is flaky on `main` too).
+- A pending `(not required)` check that the PR's change touches: wait for it
+  before posting a `ship it`. This is the one exception to the rule not to wait
+  for CI. Otherwise note it in the review and don't wait.
+
+The last line decides what to do:
 
 - `rt-checks: pass`: do not re-run the repo's build or test suites. Cite the
   check names in the review and spend the effort on the diff against the issue
