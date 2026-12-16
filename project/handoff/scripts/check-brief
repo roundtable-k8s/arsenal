@@ -6,7 +6,17 @@
 #   "check-brief: incomplete".
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)"
+# Resolve a symlinked $0 (for example a link in a bin directory) to the real script, so
+# the template is found next to the real scripts/ directory. Portable: no readlink -f.
+self="$0"
+while [ -L "$self" ]; do
+  target="$(readlink "$self")"
+  case "$target" in
+    /*) self="$target" ;;
+    *) self="$(dirname "$self")/$target" ;;
+  esac
+done
+here="$(cd "$(dirname "$self")" && pwd)"
 HEADINGS=("Goal" "Context" "Inputs" "Constraints" "Output wanted" "Done when")
 LIMIT=32768 # bytes; a brief must be strictly under 32 KiB
 
@@ -57,7 +67,9 @@ sections="$(awk -v tpl="$TPL" '
       t = $0; sub(/[ \t]+$/, "", t)
       if ((t ~ /^`+$/ || t ~ /^~+$/) && substr(t, 1, 1) == fchar && length(t) >= flen) fence = 0
     } else if ($0 ~ /^(```|~~~)/) {
-      fence = 1; match($0, /^[`~]+/); fchar = substr($0, 1, 1); flen = RLENGTH
+      # The opener length is the run of its first character only: "```~" is a 3-backtick fence.
+      fence = 1; fchar = substr($0, 1, 1); flen = 0
+      while (substr($0, flen + 1, 1) == fchar) flen++
     }
   }
   name != "" && /[^[:space:]]/ {
