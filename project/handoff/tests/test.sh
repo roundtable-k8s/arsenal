@@ -101,7 +101,10 @@ st=0; grep -q "missing heading" "$work/err" && st=1; report "raw template: no he
 crlf() { awk '{ printf "%s\r\n", $0 }'; }
 
 # A body that is exactly a template guidance line (outside a fence) is blank; a guidance-looking line in a fence is text.
-tpl_guide="_One sentence: the outcome you need, stated so that it can be checked._"
+# Read the Goal guidance line from the template, so rewording it there does not break this test.
+tpl_guide="$(awk '/^## Goal$/ {getline; print; exit}' "$T")"
+st=0; [ -n "$tpl_guide" ] && [ "${tpl_guide#_}" != "$tpl_guide" ] || st=1
+report "template has an italic guidance line under Goal" "$st"
 complete | awk -v g="$tpl_guide" '/^Text for Goal\.$/ {print g; next} {print}' > "$work/guide.md"
 run "$C" "$work/guide.md"
 expect "template guidance line as body is empty" 1 "empty body: Goal"
@@ -165,6 +168,26 @@ expect "~~~ does not close a backtick fence: ## after it is not a heading" 1 "mi
 } > "$work/longfence.md"
 run "$C" "$work/longfence.md"
 expect "a 3-backtick line does not close a 4-backtick fence: ## inside it is not a heading" 1 "missing heading: Done when"
+
+# A fence opened by ``` plus ~ is a 3-backtick fence: the ``` line closes it, so the ## after it is a heading.
+{
+  printf '## Goal\n```~\ncode\n```\nText.\n\n## Context\nText.\n\n## Inputs\nText.\n\n'
+  printf '## Constraints\nText.\n\n## Output wanted\nText.\n\n## Done when\nText.\n'
+} > "$work/mixed.md"
+run "$C" "$work/mixed.md"
+expect "mixed-marker fence opener \`\`\`~ is closed by \`\`\`: ## after it is a heading" 0 ""
+
+# check-brief run through a symlink gives the same verdicts as a direct call: the template
+# is found through the real script path, so an underscore answer is accepted, not rejected.
+mkdir -p "$work/bin"; ln -s "$C" "$work/bin/check-brief"
+run "$work/bin/check-brief" "$T"
+expect "symlinked check-brief: raw template exits 1 with empty body" 1 "empty body: Goal"
+complete | awk '/^Text for Goal\.$/ {print "_see attached_"; next} {print}' > "$work/sym-underscore.md"
+run "$work/bin/check-brief" "$work/sym-underscore.md"
+expect "symlinked check-brief: underscore answer is accepted" 0 ""
+ln -s "../bin/check-brief" "$work/bin/check-brief-rel"
+run "$work/bin/check-brief-rel" "$work/sym-underscore.md"
+expect "symlink with a relative target: underscore answer is accepted" 0 ""
 
 echo "$((n-fails))/$n passed"
 [ "$fails" -eq 0 ]
