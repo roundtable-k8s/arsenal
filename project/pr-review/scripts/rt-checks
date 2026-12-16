@@ -7,11 +7,15 @@
 # For each failed check it adds the failed step and the last 20 log lines of the
 # failed job (token-like strings redacted), or "log unavailable" when the log
 # cannot be read within RT_CHECKS_LOG_TIMEOUT seconds (default 60).
+# Checks that are not required but are failing or pending get one line each:
+# <fail|pending> <name> <link> (not required). They do not change the result.
+# When there are any, a line "rt-checks: other checks: <n> failing, <m> pending"
+# comes before the last line.
 # The last line is rt-checks: pass|fail|pending|none. Exit 0 for all four,
 # 2 for bad arguments, 1 when GitHub cannot be reached.
 set -uo pipefail
 
-usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [ $# -eq 1 ] || usage
 url="$1"
 [[ "$url" =~ ^https://github\.com/[^/]+/[^/]+/pull/[0-9]+$ ]] \
@@ -63,5 +67,29 @@ while IFS=$'\t' read -r bucket name link; do
   echo "  failed step: ${step:-unknown}"
   tail -n 20 <<<"$log" | redact | sed 's/^/  | /'
 done < <(jq -r '.[] | [.bucket, .name, (.link // "")] | @tsv' <<<"$checks")
+
+# Checks that are not required do not decide the result, but a failing or
+# running one still matters to the reviewer: list it (no log, no effect on the
+# last line).
+all="$(gh pr checks "$num" -R "$repo" --json name,bucket,link 2>/dev/null)" || true
+if ! jq -e 'type == "array"' <<<"$all" >/dev/null 2>&1; then
+  echo "rt-checks: could not read all checks of $url; other checks not reported" >&2
+  all='[]'
+fi
+nf=0; np=0
+while IFS=$'\t' read -r bucket name link; do
+  [ -n "$bucket" ] || continue
+  if [ "$bucket" = fail ]; then nf=$((nf+1)); else np=$((np+1)); fi
+  echo "$bucket $name $link (not required)"
+done < <(jq -r --argjson req "$checks" '
+  ($req | map(.name)) as $required
+  | .[]
+  | select(.bucket == "fail" or .bucket == "cancel" or .bucket == "pending")
+  | select(.name as $n | $required | index($n) | not)
+  | [(if .bucket == "pending" then "pending" else "fail" end), .name, (.link // "")]
+  | @tsv' <<<"$all")
+if [ $((nf + np)) -gt 0 ]; then
+  echo "rt-checks: other checks: $nf failing, $np pending"
+fi
 
 echo "rt-checks: $overall"
