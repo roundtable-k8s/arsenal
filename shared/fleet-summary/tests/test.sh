@@ -106,6 +106,7 @@ run "$S" --tasks "$work/t.json"; [ $rc -eq 2 ]; check "missing --dead-letters ex
 run "$S" --tasks "$work/t.json" --dead-letters "$work/d.json" --bogus; [ $rc -eq 2 ]; check "unknown option exits 2" $?
 run "$S" --tasks "$work/t.json" --dead-letters "$work/d.json" --since 2026-11-26; [ $rc -eq 2 ]; check "date-only --since exits 2" $?
 run "$S" --tasks "$work/t.json" --dead-letters "$work/d.json" --since "yesterday"; [ $rc -eq 2 ]; check "non-ISO --since exits 2" $?
+grep -q -- '+HH:MM' "$work/err" && grep -q -- '-HH:MM' "$work/err"; check "non-ISO --since error names the +HH:MM and -HH:MM offsets" $?
 run "$S" --tasks "$work/missing.json" --dead-letters "$work/d.json"; [ $rc -eq 2 ]; check "missing tasks file exits 2" $?
 run "$S" --tasks "$work/bad.json" --dead-letters "$work/d.json"; [ $rc -eq 2 ]; check "malformed tasks JSON exits 2" $?
 run "$S" --tasks "$work/t.json" --dead-letters "$work/wrongshape.json"; [ $rc -eq 2 ]; check "dead letters without a deadLetters array exits 2" $?
