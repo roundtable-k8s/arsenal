@@ -28,8 +28,9 @@
 #   deps file (--deps, default $ORCHESTRATOR_STATE_DIR/deps.json; a missing file is not
 #   an error) and the issue references (#N, owner/repo#N) in the "## Blocked on" section
 #   of its body (a line there that starts with "Part of", after an optional list
-#   marker, is not read: it names an epic, which closes last). It is listed when it has blockers and every one is closed (one
-#   `gh issue view` per distinct blocker). A blocker that cannot be read keeps the issue
+#   marker, is not read: it names an epic, which closes last). It is listed when it has blockers and every one is closed
+#   or merged (a pull request blocker is MERGED, not CLOSED; one `gh issue view` per
+#   distinct blocker). A blocker that cannot be read keeps the issue
 #   out of the list and adds an entry to "errors".
 # - roundtables.ai.roundtable.io status.prFeedback (the PR feedback watcher's state,
 #   pull requests of the configured repositories only) -> cluster.prFeedback, and
@@ -99,8 +100,9 @@ verdict() { # repo number
            | select(test("^verdict:"; "i"))] | last' "$f"
 }
 
-# State of one blocker ("owner/repo#N"), looked up once per run: OPEN, CLOSED, or
-# ERR:<reason>. The result is kept in $tmp/blk.
+# State of one blocker ("owner/repo#N"), looked up once per run: OPEN, CLOSED, MERGED
+# (a pull request that was merged; `gh issue view` reports it so), or ERR:<reason>.
+# The result is kept in $tmp/blk.
 blocker_state() {
   local b="$1" f="$tmp/blk/${1//[\/#]/_}" st
   if [ ! -e "$f" ]; then
@@ -150,7 +152,7 @@ releasable() {
     while IFS= read -r b; do
       st="$(blocker_state "$b")"
       case "$st" in
-        CLOSED) ;;
+        CLOSED|MERGED) ;;
         ERR:*) error "repositories[$r].releasable[$n]" "blocker $b could not be read: ${st#ERR:}"; ok=0; all=0 ;;
         *) all=0 ;;
       esac
