@@ -8,7 +8,8 @@
 # failed job (token-like strings redacted), or "log unavailable" when the log
 # cannot be read within RT_CHECKS_LOG_TIMEOUT seconds (default 60).
 # Checks that are not required but are failing or pending get one line each:
-# <fail|pending> <name> <link> (not required). They do not change the result.
+# <fail|pending>	<name>	<link>	(not required), fields tab-separated like the
+# required lines. They do not change the result.
 # When there are any, a line "rt-checks: other checks: <n> failing, <m> pending"
 # comes before the last line.
 # The last line is rt-checks: pass|fail|pending|none. Exit 0 for all four,
@@ -80,7 +81,7 @@ nf=0; np=0
 while IFS=$'\t' read -r bucket name link; do
   [ -n "$bucket" ] || continue
   if [ "$bucket" = fail ]; then nf=$((nf+1)); else np=$((np+1)); fi
-  echo "$bucket $name $link (not required)"
+  printf '%s\t%s\t%s\t(not required)\n' "$bucket" "$name" "$link"
 done < <(jq -r --argjson req "$checks" '
   ($req | map(.name)) as $required
   | .[]
