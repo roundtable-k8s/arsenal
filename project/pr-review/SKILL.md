@@ -56,7 +56,7 @@ It prints one line per required check (`pass|fail|pending|skipping`, name, link)
 for a failed check it adds the failed step and the last 20 log lines (tokens
 redacted, or `log unavailable`). Checks that are not required but are failing
 or still running come after them, one line each, marked `(not required)`, with
-a count line `rt-checks: other checks: <n> failing, <m> pending` before the last
+the fields tab-separated like the required lines, and a count line `rt-checks: other checks: <n> failing, <m> pending` before the last
 line. They do not change the result. What to do with them:
 
 - A failing `(not required)` check is a finding unless the review says why it
