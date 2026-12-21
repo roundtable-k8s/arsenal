@@ -281,6 +281,12 @@ reset; echo '{"o/r#12": ["o/r#10"]}' > "$work/other-deps.json"; issue o/r 12 OPE
 run --deps "$work/other-deps.json"; grep -q "queued o/r#12" <<<"$out"; check "deps: --deps file" $?
 reset; echo '[1]' > "$D"
 run; [ $rc -eq 1 ] && grep -q "not a JSON object" <<<"$out"; check "deps: malformed file is an error" $?
+reset; echo '{"o/r#12": ["o/r#10"]}' > "$D"
+issue o/r 12 OPEN needs-human; issue o/r 10 MERGED
+run; [ $rc -eq 0 ] && [ "$out" = "tend: dependencies closed (o/r#10) -> queued o/r#12" ]; check "deps: a merged PR blocker counts as closed" $?
+reset; echo '{"o/r#12": ["o/r#10", "x/y#3"]}' > "$D"
+issue o/r 12 OPEN needs-human; issue o/r 10 MERGED; issue x/y 3 OPEN
+run; [ -z "$out" ]; check "deps: merged blocker with one open blocker -> waits" $?
 
 # releasable issues of the status snapshot are released by the same code
 SN="$work/state/status.json"

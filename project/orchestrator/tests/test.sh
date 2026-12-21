@@ -364,22 +364,25 @@ D="$work/deps.json"; echo '{"example-org/dashboard#20": ["example-org/service#2"
   rel x 82 "only part of" groomed $'## Blocked on\nPart of #3.'
   rel x 83 "part of mid-sentence" groomed $'## Blocked on\n#1 (closed)\nBlocked by part of #3, part of the epic'
   rel x 84 "part of open blocker" groomed $'## Blocked on\nPart of #3.\n#3'
+  rel x 90 "merged pr blocker" groomed $'## Blocked on\n#9'
+  rel x 91 "merged and open blocker" groomed $'## Blocked on\n#9 and #3'
 } | jq -s . > "$FIX/gh/example-org_dashboard/issues-groomed.json"
-blk example-org/dashboard 1 CLOSED; blk example-org/dashboard 3 OPEN; blk example-org/service 2 CLOSED
+blk example-org/dashboard 1 CLOSED; blk example-org/dashboard 3 OPEN; blk example-org/service 2 CLOSED; blk example-org/dashboard 9 MERGED
 echo '{"example-org/dashboard#70": ["example-org/service#2"]}' > "$D"
 jq '.["example-org/dashboard#20"] = ["example-org/service#2"]' "$D" > "$D.n" && mv "$D.n" "$D"
 run "$status" --config "$skill/config.example.json" --deps "$D"
 [ $rc -eq 0 ] && valid; check "releasable: snapshot validates" $?
 R='.repositories[] | select(.repository == "example-org/dashboard") | .releasable'
-q "[$R[].number] == [10, 20, 70, 80, 81]"; check "releasable: body, deps.json, both sources and Part of lines are listed" $?
+q "[$R[].number] == [10, 20, 70, 80, 81, 90]"; check "releasable: body, deps.json, both sources, Part of lines and a merged PR blocker are listed" $?
+q "($R[] | select(.number == 90) | .blockers) == [\"example-org/dashboard#9\"]"; check "releasable: a merged PR blocker counts as closed" $?
 q "($R[] | select(.number == 80) | .blockers) == [\"example-org/dashboard#1\"] and ($R[] | select(.number == 81) | .blockers) == [\"example-org/dashboard#1\"]"
 check "releasable: a Part of line in Blocked on is not a blocker (plain and list item)" $?
 q "($R[] | select(.number == 10) | .blockers) == [\"example-org/dashboard#1\", \"example-org/service#2\"]"
 check "releasable: blockers are the checked ones, #N resolved to the repository" $?
 q "($R[] | select(.number == 70) | .blockers) == [\"example-org/dashboard#1\", \"example-org/service#2\"]"
 check "releasable: union of deps.json and Blocked on" $?
-q "[$R[].number] | (index(30) or index(40) or index(50) or index(51) or index(52) or index(60) or index(82) or index(83) or index(84) or index(99)) | not"
-check "releasable: open blocker, unreadable blocker, hold, needs-human, ready, no blockers, only a Part of line, text that is not a line-start Part of, a Part of line beside an open blocker, and other sections are not listed" $?
+q "[$R[].number] | (index(30) or index(40) or index(50) or index(51) or index(52) or index(60) or index(82) or index(83) or index(84) or index(91) or index(99)) | not"
+check "releasable: open blocker, unreadable blocker, hold, needs-human, ready, no blockers, only a Part of line, text that is not a line-start Part of, a Part of line beside an open blocker, a merged plus an open blocker, and other sections are not listed" $?
 q '[.errors[] | select(.section == "repositories[example-org/dashboard].releasable[40]" and (.message | test("example-org/dashboard#404")))] | length == 1'
 check "releasable: unreadable blocker adds an error" $?
 q '.errors | length == 1'; check "releasable: no other errors" $?

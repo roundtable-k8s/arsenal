@@ -411,7 +411,7 @@ if [ "$deps_ok" = 1 ] || [ "$(jq 'length' "$tmpd/deps-all.json")" -gt 0 ]; then
     for d in $waits; do
       st="$(gh issue view "${d##*#}" -R "${d%#*}" --json state | jq -r .state)" \
         || { warn "could not read $d"; all_closed=0; break; }
-      [ "$st" = CLOSED ] || { all_closed=0; break; }
+      case "$st" in CLOSED|MERGED) ;; *) all_closed=0; break ;; esac
     done
     [ "$all_closed" = 1 ] || continue
     ij="$(issue_json "${tgt%#*}" "${tgt##*#}")" || { warn "could not read $tgt"; continue; }
