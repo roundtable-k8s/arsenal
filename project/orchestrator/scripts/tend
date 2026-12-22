@@ -51,6 +51,8 @@
 #            gets the ready label. Once per issue. The "releasable" issues of the
 #            status snapshot (blockers from deps.json and from the "## Blocked on"
 #            section) are released by the same code; blockers are re-read here.
+#            A snapshot-sourced issue that got hold or needs-human since the
+#            snapshot is left alone; a deps-file entry is released regardless.
 #            A missing snapshot is skipped; an unreadable one is an error.
 #   rerun    failed workflow run (not a merge-queue run, newer than
 #            ciMaxAgeHours) whose failed-step log matches INFRA_PATTERNS and
@@ -419,8 +421,11 @@ if [ "$deps_ok" = 1 ] || [ "$(jq 'length' "$tmpd/deps-all.json")" -gt 0 ]; then
       record deps "$tgt" '{"skipped":true}'
       continue
     fi
-    # The snapshot can be older than the issue: a hold stops the release.
-    has_label "$ij" "$L_HOLD" && ! jq -e --arg t "$tgt" 'has($t)' "$deps" >/dev/null 2>&1 && continue
+    # The snapshot can be older than the issue: a hold or a needs-human set
+    # since then stops the release of a snapshot-sourced issue.
+    if has_label "$ij" "$L_HOLD" || has_label "$ij" "$L_HUMAN"; then
+      jq -e --arg t "$tgt" 'has($t)' "$deps" >/dev/null 2>&1 || continue
+    fi
     if [ "$dry" = 1 ]; then say "dependencies closed ($waits) -> queued $tgt"; continue; fi
     eargs=(--add-label "$L_READY"); has_label "$ij" "$L_HUMAN" && eargs+=(--remove-label "$L_HUMAN")
     if gh issue edit "${tgt##*#}" -R "${tgt%#*}" "${eargs[@]}" >/dev/null; then
