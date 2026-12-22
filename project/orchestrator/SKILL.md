@@ -141,6 +141,8 @@ the snapshot). **When fewer than about eight are ready or in flight:**
    must have its `## Blocked on` section rewritten to name what it is still
    waiting for (an open issue, or the `hold` label); otherwise `status` lists it
    as releasable on every check and `tend` queues it.
+   A releasable issue that got `hold` or `needs-human` after the snapshot is
+   not queued by `tend`.
 2. Then write **two to four** issues: from the open epics' task lists and from
    gaps you found in the code, following the backlog-grooming recipe
    (`examples/recipes/backlog-grooming` in the operator repository) and

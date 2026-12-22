@@ -302,6 +302,15 @@ run; [ -z "$out" ] && ! logged "issue edit"; check "snapshot: a blocker that is 
 reset; snap '[{"number":12,"title":"t","blockers":["o/r#10"]}]'
 issue o/r 12 OPEN groomed,hold; issue o/r 10 CLOSED
 run; [ -z "$out" ] && ! logged "issue edit"; check "snapshot: an issue put on hold since the snapshot is not queued" $?
+reset; snap '[{"number":12,"title":"t","blockers":["o/r#10"]}]'
+issue o/r 12 OPEN groomed,needs-human; issue o/r 10 CLOSED
+run; [ -z "$out" ] && ! logged "issue edit"; check "snapshot: an issue got needs-human since the snapshot is not queued" $?
+issue o/r 12 OPEN groomed; again; [ "$out" = "tend: dependencies closed (o/r#10) -> queued o/r#12" ]
+check "snapshot: the same issue is queued once needs-human is gone" $?
+reset; echo '{"o/r#12": ["o/r#10"]}' > "$D"
+issue o/r 12 OPEN groomed,needs-human; issue o/r 10 CLOSED
+run; [ "$out" = "tend: dependencies closed (o/r#10) -> queued o/r#12" ] && logged "issue edit 12 -R o/r --add-label rt:ready --remove-label needs-human"
+check "deps: a deps-file entry with needs-human is queued and loses the label" $?
 reset; echo '{"o/r#12": ["o/r#10"]}' > "$D"; snap '[{"number":12,"title":"t","blockers":["o/r#11"]}]'
 issue o/r 12 OPEN; issue o/r 10 CLOSED; issue o/r 11 CLOSED
 run; [ "$out" = "tend: dependencies closed (o/r#10 o/r#11) -> queued o/r#12" ]; check "snapshot: merged with deps.json, one line" $?
