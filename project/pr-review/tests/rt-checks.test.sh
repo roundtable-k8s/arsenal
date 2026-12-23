@@ -75,7 +75,7 @@ run "$script" $U; [ $rc -eq 0 ] && [ "$(last)" = "rt-checks: none" ]; check "non
 reset; echo "no required checks reported on the 'x' branch" > "$FIX/checks.err"
 run "$script" $U; [ $rc -eq 0 ] && [ "$(last)" = "rt-checks: none" ]; check "none (gh says no required checks)" $?
 
-reset; echo '[]' > "$FIX/checks.json"
+reset
 echo "[{\"name\":\"ui-layout\",\"bucket\":\"fail\",\"link\":\"$L\"}]" > "$FIX/all.json"
 echo "no required checks reported on the 'x' branch" > "$FIX/required.err"
 run "$script" $U; [ $rc -eq 0 ] && [ "$(last)" = "rt-checks: none" ]; check "no required checks, failing check not required: last line none, exit 0" $?
