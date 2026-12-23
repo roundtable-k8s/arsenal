@@ -247,15 +247,15 @@ run; grep -q "re-queued o/r#5" <<<"$out"; check "requeue: plan step timeout" $?
 reset; chain pr-pipeline-r-5 Failed 2026-01-01T00:00:00Z "model provider: overloaded_error"; issue o/r 5 OPEN needs-human
 run; grep -q "re-queued o/r#5" <<<"$out"; check "requeue: provider overload" $?
 reset; chain pr-pipeline-r-5 Failed 2026-01-01T00:00:00Z "step timed out after 900s" implement; issue o/r 5 OPEN needs-human
-run; [ -z "$out" ] && ! logged "issue edit"; check "requeue: non-plan timeout is not transient" $?
+again; [ -z "$out" ] && ! logged "issue edit"; check "requeue: non-plan timeout is not transient" $?
 reset; chain pr-pipeline-r-5 Failed 2026-01-01T00:00:00Z "tests failed: 3 failures"; issue o/r 5 OPEN needs-human
 run; [ -z "$out" ] && ! logged "issue"; check "requeue: real failure left alone" $?
 reset; chain pr-pipeline-r-5 Succeeded 2026-01-01T00:00:00Z "stopped before finishing"; issue o/r 5 OPEN needs-human
 run; [ -z "$out" ]; check "requeue: only Failed chains" $?
 reset; chain pr-pipeline-r-5 Failed 2026-01-01T00:00:00Z "stopped before finishing"; issue o/r 5 CLOSED needs-human
-run; [ -z "$out" ] && ! logged "issue edit"; check "requeue: closed issue left alone" $?
+again; [ -z "$out" ] && ! logged "issue edit"; check "requeue: closed issue left alone" $?
 reset; chain pr-pipeline-r-5 Failed 2026-01-01T00:00:00Z "stopped before finishing"; issue o/r 5 OPEN rt:in-progress
-run; [ -z "$out" ] && ! logged "issue edit"; check "requeue: issue already in progress left alone" $?
+again; [ -z "$out" ] && ! logged "issue edit"; check "requeue: issue already in progress left alone" $?
 reset; chain pr-pipeline-r-5 Failed 2026-01-01T00:00:00Z "stopped before finishing"; issue o/r 5 OPEN needs-human
 run; chain pr-pipeline-r-5 Failed 2026-01-02T00:00:00Z "stopped before finishing"
 again; grep -q "re-queued o/r#5" <<<"$out"; check "requeue: a later run of the same chain counts again" $?
@@ -273,7 +273,7 @@ issue o/r 12 OPEN needs-human; issue o/r 10 CLOSED; issue x/y 3 OPEN
 run; [ -z "$out" ]; check "deps: one still open -> waits" $?
 issue x/y 3 CLOSED; again; grep -q "queued o/r#12" <<<"$out"; check "deps: queued once the last one closes" $?
 reset; echo '{"o/r#12": ["o/r#10"]}' > "$D"; issue o/r 12 OPEN rt:ready; issue o/r 10 CLOSED
-run; [ -z "$out" ] && ! logged "issue edit"; check "deps: already ready does nothing" $?
+again; [ -z "$out" ] && ! logged "issue edit"; check "deps: already ready does nothing" $?
 reset; echo '{"o/r#12": ["o/r#10"]}' > "$D"; issue o/r 12 OPEN; issue o/r 10 CLOSED
 out="$("$tend" --config "$cfg" --state "$ST" 2>&1)"
 logged "issue edit 12 -R o/r --add-label rt:ready" && ! logged "remove-label"; check "deps: no needs-human -> only adds ready" $?
@@ -298,10 +298,10 @@ check "snapshot: releasable issue is queued with one line" $?
 again; [ -z "$out" ]; check "snapshot: second run does nothing" $?
 reset; snap '[{"number":12,"title":"t","blockers":["o/r#10","x/y#3"]}]'
 issue o/r 12 OPEN groomed; issue o/r 10 CLOSED; issue x/y 3 OPEN
-run; [ -z "$out" ] && ! logged "issue edit"; check "snapshot: a blocker that is open again waits" $?
+again; [ -z "$out" ] && ! logged "issue edit"; check "snapshot: a blocker that is open again waits" $?
 reset; snap '[{"number":12,"title":"t","blockers":["o/r#10"]}]'
 issue o/r 12 OPEN groomed,hold; issue o/r 10 CLOSED
-run; [ -z "$out" ] && ! logged "issue edit"; check "snapshot: an issue put on hold since the snapshot is not queued" $?
+again; [ -z "$out" ] && ! logged "issue edit"; check "snapshot: an issue put on hold since the snapshot is not queued" $?
 reset; snap '[{"number":12,"title":"t","blockers":["o/r#10"]}]'
 issue o/r 12 OPEN groomed,needs-human; issue o/r 10 CLOSED
 again; [ -z "$out" ] && ! logged "issue edit"; check "snapshot: an issue got needs-human since the snapshot is not queued" $?
